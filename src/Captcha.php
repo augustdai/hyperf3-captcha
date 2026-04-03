@@ -4,10 +4,11 @@ namespace Augustdai\HyperfCaptcha;
 
 
 use Exception;
-use \League\Flysystem\Filesystem;
 use Intervention\Image\Gd\Font;
 use Intervention\Image\Image;
 use Intervention\Image\ImageManager;
+use Hyperf\Filesystem\FilesystemFactory;
+use League\Flysystem\FilesystemOperator;
 
 /**
  * @Time 2026/4/3 17:03
@@ -24,6 +25,8 @@ class Captcha
 
 
     protected $image;
+
+    protected FilesystemOperator $files;
 
     /**
      * @var array
@@ -146,14 +149,14 @@ class Captcha
      */
     protected $marginTop = 0;
 
-
     /**
      * @param array $config
      */
-    public function __construct(array $config = [])
+    public function __construct(array $config = [], FilesystemFactory $filesystemFactory)
     {
         /** @var  files * 文件管理器 */
-        $this->files = new Filesystem();
+        $this->files = $filesystemFactory->get('local');
+
         /** @var  imageManager * image管理器 */
         $this->imageManager = new ImageManager();
 
@@ -184,6 +187,25 @@ class Captcha
     }
 
     /**
+     * 获取目录下所有文件路径（不递归）
+     * 替代旧的 files() 方法
+     */
+    protected function getFilesFromDirectory(string $directory): array
+    {
+        $contents = $this->files->listContents($directory, false);
+
+        $files = [];
+        foreach ($contents as $item) {
+            if ($item->type() === 'file') {
+                $files[] = $item->path();
+            }
+        }
+
+        return $files;
+    }
+
+
+    /**
      * Create captcha image
      *
      * @param string $config
@@ -193,9 +215,8 @@ class Captcha
      */
     public function create(string $config = 'default', bool $api = false): mixed
     {
-        $this->backgrounds = $this->files->files(__DIR__ . '/assets/backgrounds');
-        $this->fonts       = $this->files->files($this->fontsDirectory);
-
+        $this->backgrounds = $this->getFilesFromDirectory(__DIR__ . '/assets/backgrounds');
+        $this->fonts = $this->getFilesFromDirectory($this->fontsDirectory);
 
         $this->fonts = array_values($this->fonts); //reset fonts array index
 
