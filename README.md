@@ -28,15 +28,22 @@ php bin/hyperf.php vendor:publish augustdai/hyperf3-captcha
 
 ## 开始
 ```php
-$Captcha = (new \Augustdai\HyperfCaptcha\Captcha())->create();
-var_dump($Captcha);
+
+$config = 'default';
+$result = $this->captcha->create($config);
+
+// 将验证码的 key 存储到缓存中，设置过期时间
+$cacheKey = 'captcha_' . $result['key'];
+$this->setCache($cacheKey, $result['key'], $this->captcha->expire);
+
+var_dump($result);
+
 ```
 var_dump：
 ```shell
 {
-"sensitive": false,
-"key": "abc...",
-"img": "data:imageabcd"
+    "key": "abc...",
+    "img": "data:imageabcd"
 }
 ```
 

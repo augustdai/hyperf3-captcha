@@ -2,13 +2,16 @@
 
 namespace Augustdai\HyperfCaptcha;
 
-
 use Exception;
-use Intervention\Image\Gd\Font;
-use Intervention\Image\Image;
 use Intervention\Image\ImageManager;
+use Intervention\Image\Drivers\Gd\Driver;
+use Intervention\Image\Typography\FontFactory;
+use Intervention\Image\Geometry\Line;
+use Intervention\Image\Geometry\Point;
 use Hyperf\Filesystem\FilesystemFactory;
 use League\Flysystem\FilesystemOperator;
+use Hyperf\Context\ApplicationContext;
+use Hyperf\Contract\ConfigInterface;
 
 /**
  * @Time 2026/4/3 17:03
@@ -16,13 +19,15 @@ use League\Flysystem\FilesystemOperator;
  */
 class Captcha
 {
-
+    /**
+     * @var ImageManager
+     */
+    protected $imageManager;
 
     /**
-     * @var ImageManager->canvas
+     * @var Image
      */
     protected $canvas;
-
 
     protected $image;
 
@@ -105,14 +110,14 @@ class Captcha
     protected $bgImage = true;
 
     /**
-     * @var string
-     */
-    protected $bgColor = '#ffffff';
-
-    /**
      * @var bool
      */
     protected $invert = false;
+
+    /**
+     * @var string
+     */
+    protected $bgColor = '#ffffff';
 
     /**
      * @var bool
@@ -137,7 +142,7 @@ class Captcha
     /**
      * @var int
      */
-    protected $expire = 60;
+    public $expire = 60;
 
     /**
      * @var bool
@@ -150,19 +155,40 @@ class Captcha
     protected $marginTop = 0;
 
     /**
-     * @param array $config
+     * @var array
      */
-    public function __construct(array $config = [], FilesystemFactory $filesystemFactory)
+    protected $config = [];
+
+    /**
+     * @var ConfigInterface
+     */
+    protected ConfigInterface $configHandler;
+
+    /**
+     * @param FilesystemFactory $filesystemFactory
+     * @param ConfigInterface $configHandler
+     */
+    public function __construct(FilesystemFactory $filesystemFactory, ConfigInterface $configHandler)
     {
-        /** @var  files * 文件管理器 */
+        /** @var FilesystemOperator * 文件管理器 */
         $this->files = $filesystemFactory->get('local');
 
-        /** @var  imageManager * image管理器 */
-        $this->imageManager = new ImageManager();
+        /** @var ImageManager * image管理器 */
+        $this->imageManager = new ImageManager(new Driver());
 
-
-        $this->characters     = config('captcha.characters', ['1', '2', '3', '4', '6', '7', '8', '9']);
+        $this->configHandler = $configHandler;
         $this->fontsDirectory = __DIR__ . '/assets/fonts';
+    }
+
+    /**
+     * 获取配置
+     */
+    protected function getConfig(): array
+    {
+        if (empty($this->config)) {
+            $this->config = $this->configHandler->get('captcha', []);
+        }
+        return $this->config;
     }
 
     /**
@@ -171,19 +197,23 @@ class Captcha
      */
     protected function configure($config = 'default')
     {
-        $config = config('captcha.' . $config, [
+        $captchaConfig = $this->getConfig();
+        $config = $captchaConfig[$config] ?? [
             'length'  => 9,
             'width'   => 120,
             'height'  => 36,
             'quality' => 90,
             'math'    => true,
-        ]);
+        ];
 
         if ($config) {
             foreach ($config as $key => $val) {
                 $this->{$key} = $val;
             }
         }
+
+        // 设置 characters（从 default 或根级别）
+        $this->characters = $this->getConfig()['characters'] ?? ['2', '3', '4', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'j', 'm', 'n', 'p', 'q', 'r', 't', 'u', 'x', 'y', 'z', 'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'J', 'M', 'N', 'P', 'Q', 'R', 'T', 'U', 'X', 'Y', 'Z'];
     }
 
     /**
@@ -192,15 +222,20 @@ class Captcha
      */
     protected function getFilesFromDirectory(string $directory): array
     {
-        $contents = $this->files->listContents($directory, false);
-
+        // 使用原生 PHP 函数获取文件列表，绕过 Flysystem 路径问题
         $files = [];
-        foreach ($contents as $item) {
-            if ($item->type() === 'file') {
-                $files[] = $item->path();
+        $items = scandir($directory);
+        if ($items === false) {
+            return $files;
+        }
+        foreach ($items as $item) {
+            if ($item !== '.' && $item !== '..') {
+                $path = $directory . DIRECTORY_SEPARATOR . $item;
+                if (is_file($path)) {
+                    $files[] = $path;
+                }
             }
         }
-
         return $files;
     }
 
@@ -220,26 +255,29 @@ class Captcha
 
         $this->fonts = array_values($this->fonts); //reset fonts array index
 
+        // 设置默认 characters（如果尚未设置）
+        if (empty($this->characters)) {
+            $this->characters = $this->getConfig()['characters'] ?? ['2', '3', '4', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'j', 'm', 'n', 'p', 'q', 'r', 't', 'u', 'x', 'y', 'z', 'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'J', 'M', 'N', 'P', 'Q', 'R', 'T', 'U', 'X', 'Y', 'Z'];
+        }
+
         $this->configure($config);
 
         $generator  = $this->generate();
         $this->text = $generator['value'];
 
 
-        $this->canvas = $this->imageManager->canvas(
-            $this->width,
-            $this->height,
-            $this->bgColor
-        );
+        $this->canvas = $this->imageManager->create($this->width, $this->height);
 
         if ($this->bgImage) {
-            $this->image = $this->imageManager->make($this->background())->resize(
+            $this->image = $this->imageManager->read($this->background())->resize(
                 $this->width,
                 $this->height
             );
-            $this->canvas->insert($this->image, 'top-left');
+            $this->canvas->place($this->image, 'top-left');
         } else {
             $this->image = $this->canvas;
+            // 填充背景颜色
+            $this->image->fill($this->bgColor);
         }
 
         if ($this->contrast != 0) {
@@ -259,10 +297,13 @@ class Captcha
             $this->image->blur($this->blur);
         }
 
+        // Intervention Image 3.x 使用 toString() 获取编码后的数据
+        $encodedImage = $this->image->encode();
+
         return [
             'sensitive' => $generator['sensitive'],
             'key'       => $generator['key'],
-            'img'       => $this->image->encode('data-url')->encoded
+            'img'       => 'data:' . $encodedImage->mediaType() . ';base64,' . base64_encode($encodedImage->toString())
         ];
     }
 
@@ -329,15 +370,17 @@ class Captcha
         foreach ($text as $key => $char) {
             $marginLeft = $this->textLeftPadding + ($key * ($this->image->width() - $this->textLeftPadding) / $this->length);
 
-            $this->image->text($char, $marginLeft, $marginTop, function ($font) {
-                /* @var Font $font */
+            // Intervention Image 3.x 使用 FontFactory
+            $fontFactory = new FontFactory(function ($font) {
                 $font->file($this->font());
-                $font->size($this->fontSize());
+                $font->size((float) $this->fontSize());
                 $font->color($this->fontColor());
                 $font->align('left');
                 $font->valign('top');
-                $font->angle($this->angle());
+                $font->angle((float) $this->angle());
             });
+
+            $this->image->text($char, (int) $marginLeft, (int) $marginTop, $fontFactory());
         }
     }
 
@@ -395,16 +438,13 @@ class Captcha
     protected function lines()
     {
         for ($i = 0; $i <= $this->lines; $i++) {
-            $this->image->line(
-                rand(0, $this->image->width()) + $i * rand(0, $this->image->height()),
-                rand(0, $this->image->height()),
-                rand(0, $this->image->width()),
-                rand(0, $this->image->height()),
-                function ($draw) {
-                    /* @var Font $draw */
-                    $draw->color($this->fontColor());
-                }
+            // Intervention Image 3.x 使用 drawLine() 和 Line 对象
+            $line = new Line(
+                new Point(rand(0, $this->image->width()), rand(0, $this->image->height())),
+                new Point(rand(0, $this->image->width()), rand(0, $this->image->height()))
             );
+            $line->setBackgroundColor($this->fontColor());
+            $this->image->drawLine($line);
         }
 
         return $this->image;
@@ -449,5 +489,13 @@ class Captcha
 
             return $string;
         })($length);
+    }
+
+    /**
+     * 检查是否区分大小写
+     */
+    public function isSensitive(): bool
+    {
+        return $this->sensitive;
     }
 }
